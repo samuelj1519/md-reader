@@ -60,7 +60,13 @@ TypeScript 分两份配置：`tsconfig.json` 检查宿主与 `domain`（Node 与
 ### 3.1 原窗口一键切换
 
 - 阅读视图由 `CustomTextEditorProvider` 提供，`viewType` 为 `mdReader.readingView`，`priority` 为 `option`，匹配 `*.md` 与 `*.markdown`。
-- 入口：编辑器右上角标题栏的切换按钮，加一个统一快捷键（macOS `cmd+shift+m`，其他平台 `ctrl+shift+m`）。同一个键在源码态和阅读态之间往返。按钮和快捷键只在 Markdown 文档或阅读视图激活时生效。
+- 入口：只提供编辑器右上角标题栏（`editor/title`）的切换按钮（Samuel-J 于 2026-12-19 决定先不用键盘快捷键）。插件不提供默认快捷键，`package.json` 不声明 `contributes.keybindings`。`mdReader.toggleView` 命令保留，供命令面板调用或用户自行绑定快捷键。
+- 标题栏按钮同位置双图标切换（Samuel-J 于 2026-12-19 确认）：
+  - Markdown 源码态（`resourceLangId == markdown && activeCustomEditorId != mdReader.readingView`）显示书本图标 `$(book)`，命令 `mdReader.openReadingView`，提示「Switch to Reading View」。
+  - 阅读态（`activeCustomEditorId == mdReader.readingView`）在同一位置改为显示代码图标 `$(code)`，命令 `mdReader.openSourceView`，提示「Switch to Source View」。
+  - 两个菜单项的显示条件互斥，同一时刻只出现一个；非 Markdown 文件两个都不显示。
+  - `mdReader.openReadingView` 只执行源码 → 阅读，`mdReader.openSourceView` 只执行阅读 → 源码；两者与 `mdReader.toggleView` 共用同一个切换适配器。
+- 靠左排序防折叠：两个 `editor/title` 菜单项的 `group` 都设为 `navigation@1`，让按钮排在标题栏导航区靠前的位置，避免标题栏图标较多时被挤进 `...` 折叠菜单。
 - 切换机制：
   - 源码 → 阅读：`reopenActiveEditorWith`，参数为 `mdReader.readingView`。
   - 阅读 → 源码：`workbench.action.reopenTextEditor`。
@@ -96,11 +102,11 @@ TypeScript 分两份配置：`tsconfig.json` 检查宿主与 `domain`（Node 与
 
 - 排版：居中单栏，栏宽 680–760px。
 - 配色：跟随当前 VS Code 主题，使用 `--vscode-*` 主题变量。首屏直接使用主题背景色，切入时不闪白屏。
-- 内容：GFM（表格、任务列表、删除线、自动链接）；代码块语法高亮，并提供一键复制；本地相对路径图片正常显示。
-- 空文档：显示一句克制的空态提示，说明可以按快捷键回到编辑，不留一片空白。
+- 内容：GFM（表格、任务列表、删除线、自动链接）；代码块使用 `highlight.js` 做同步语法高亮，并提供一键复制；本地相对路径图片正常显示。
+- 空文档：显示一句克制的空态提示，说明可以点击右上角按钮回到编辑，不留一片空白，不提快捷键。
 - 未命名文档：语言模式为 Markdown 的未命名文档也能切换。
 - 外部修改：阅读时文件被 `git pull` 或其他工具修改，自动刷新内容，并锁住当前阅读位置，不弹回顶部。
-- 安全：webview 启用严格 CSP 与 nonce；markdown-it 关闭原始 HTML（`html: false`）；本地资源只通过 `webview.asWebviewUri` 暴露，`localResourceRoots` 限定在插件 `dist` 和文档所在目录。
+- 安全：webview 启用严格 CSP 与 nonce；markdown-it 关闭原始 HTML（`html: false`）；本地资源只通过 `webview.asWebviewUri` 暴露，`localResourceRoots` 包含插件 `dist`、文档所在目录，以及当前文档所属工作区的根目录（文档不属于任何工作区时只保留前两项）。
 
 ## 4. 切换与留位流程
 
@@ -119,10 +125,43 @@ TypeScript 分两份配置：`tsconfig.json` 检查宿主与 `domain`（Node 与
 ## 5. 已知风险
 
 - `reopenActiveEditorWith` 是内部命令，未来版本可能改名或移除。应对：适配器集中处理，做命令探测和降级提示。
-- `cmd+shift+m` 是 VS Code 默认的「显示问题面板」快捷键。插件快捷键只在 Markdown 编辑器或阅读视图激活时生效，此时会覆盖默认行为；其他文件不受影响。如需调整，改 `package.json` 的 `keybindings`。
-- 代码高亮库属于新增依赖，需要 Samuel-J 同意后再加。V1 可以先不引入第三方高亮库。
+- 插件不占用默认快捷键，因此不存在与 VS Code「显示问题面板」（`cmd+shift+m`）冲突的问题。
+- `highlight.js` 会增大 `dist/extension.cjs` 体积，打包时确认只引入需要的部分。
 
 ## 6. 后续版本
 
 - V2：KaTeX、Mermaid，异步高度缓存与防抖动完善，轻量浮动目录，文内链接体验完善。
 - V3：字号、栏宽、自定义 CSS 调节，打印或导出。
+
+## 7. 第 2 轮决定与修复（Samuel-J 于 2026-12-19 拍板）
+
+### 7.1 相对图片放宽到工作区根目录
+
+- `localResourceRoots` 包含：插件 `dist`、文档所在目录、当前文档所属的 `workspaceFolder` 根目录（若文档属于某个工作区；无工作区时只保留前两项）。未命名文档不加入本地目录。
+- 允许的根目录集合：文档所在目录，加上所属工作区根目录（如有）。
+- `resolveRelativeUri` 解析相对路径后做边界检查：解析结果必须位于允许的根目录之内（按路径段比较，不能只比较字符串前缀），否则拒绝。这样 `../assets/a.png` 这类指向文档目录之外、但仍在工作区内的图片可以显示，跳出工作区的路径不会被放行。
+- 本地文件链接（包括相对 `.md` 链接）使用同一套边界检查。
+- 图片解析失败或被拒绝时，不保留原始无效 `src`，改为不输出 `src` 或显示替代文本，避免浏览器请求无效地址。
+
+### 7.2 代码块语法高亮
+
+- 使用 `highlight.js`（Samuel-J 已批准安装这一项依赖）。
+- 在 `markdown-renderer.ts` 中对带语言标记的代码块做同步高亮，不引入异步加载，避免布局抖动。
+- 未标注语言或语言未知时，安全降级为转义后的纯文本。
+- 高亮输出必须是已转义的 HTML，不能让代码内容变成可执行标记。
+- `styles.css` 提供跟随 VS Code 暗色和亮色主题的高亮配色，可使用 `body.vscode-dark`、`body.vscode-light`、`body.vscode-high-contrast` 等主题类。
+- 保留语言标签和一键复制按钮；复制内容仍是原始代码文本。
+
+### 7.3 不提供默认快捷键
+
+- 删除 `package.json` 中的 `contributes.keybindings`。
+- 保留 `mdReader.toggleView` 命令，供命令面板或用户自行绑键。
+- 空文档提示改为提示点击右上角按钮，不再提快捷键。
+
+### 7.4 第 1 轮复核确认需修复的问题
+
+1. **M2 切回源码不丢最新阅读位置**：带 `#标题` 锚点打开阅读视图后，立即上报初始位置；稳定期结束时补报一次当前锚点；切回源码前冲刷尚未发送的节流上报，宿主不能读到过期锚点或误回到第 0 行。
+2. **m2 行号往返差 1 行**：修复 `src/domain/anchor.ts` 中浮点误差配合 `Math.floor` 导致的往返偏差，并补充遍历块跨度 1–400 的往返一致性单元测试。
+3. **M5 区分程序定位滚动与用户滚动**：修正 80ms 静默期误吞真实用户滚动、`touchstart` 未发生滚动就解除定位锁定、450ms 稳定期后迟到的程序滚动被当成用户滚动这三个缺口。
+4. **B1 + M1 切换竞态与失效恢复请求**：切换加防重入；`await hasCommand(...)` 之后重新校验活动编辑器和目标文档；待恢复位置请求绑定目标编辑器组或设置超时失效，切换失败时主动清理，避免分屏串位或失败后重新打开时误恢复。
+5. **m3 混合列表项目符号**：只隐藏任务列表项（含复选框的 `<li>`）的项目符号，同一列表中的普通 `<li>` 保持项目符号。

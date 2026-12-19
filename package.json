@@ -17,7 +17,9 @@
   "main": "./dist/extension.cjs",
   "activationEvents": [
     "onCustomEditor:mdReader.readingView",
-    "onCommand:mdReader.toggleView"
+    "onCommand:mdReader.toggleView",
+    "onCommand:mdReader.openReadingView",
+    "onCommand:mdReader.openSourceView"
   ],
   "contributes": {
     "customEditors": [
@@ -40,22 +42,29 @@
         "command": "mdReader.toggleView",
         "title": "MD Reader: Toggle Reading View",
         "icon": "$(book)"
-      }
-    ],
-    "keybindings": [
+      },
       {
-        "command": "mdReader.toggleView",
-        "key": "ctrl+shift+m",
-        "mac": "cmd+shift+m",
-        "when": "editorLangId == markdown || activeCustomEditorId == mdReader.readingView"
+        "command": "mdReader.openReadingView",
+        "title": "MD Reader: Switch to Reading View",
+        "icon": "$(book)"
+      },
+      {
+        "command": "mdReader.openSourceView",
+        "title": "MD Reader: Switch to Source View",
+        "icon": "$(code)"
       }
     ],
     "menus": {
       "editor/title": [
         {
-          "command": "mdReader.toggleView",
-          "group": "navigation",
-          "when": "resourceLangId == markdown || activeCustomEditorId == mdReader.readingView"
+          "command": "mdReader.openReadingView",
+          "group": "navigation@1",
+          "when": "resourceLangId == markdown && activeCustomEditorId != mdReader.readingView"
+        },
+        {
+          "command": "mdReader.openSourceView",
+          "group": "navigation@1",
+          "when": "activeCustomEditorId == mdReader.readingView"
         }
       ]
     }
@@ -82,6 +91,7 @@
     "check:full": "npm run check && npm run format:check && npm run check:unused && npm run test:typecheck && npm run test:coverage && npm run build"
   },
   "dependencies": {
+    "highlight.js": "11.13.0",
     "markdown-it": "^14.1.0"
   },
   "devDependencies": {

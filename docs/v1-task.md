@@ -8,8 +8,8 @@
 
 在现有骨架上实现 V1，达到以下效果：
 
-1. 在 Markdown 源码编辑器中按 `cmd+shift+m`（其他平台 `ctrl+shift+m`）或点标题栏按钮，当前 Tab 原位切换为阅读视图。
-2. 在阅读视图中再按同一个键或点按钮，原位切回源码编辑器，视口停在刚才读到的位置。
+1. 在 Markdown 源码编辑器中点右上角标题栏按钮，当前 Tab 原位切换为阅读视图。
+2. 在阅读视图中再点同一位置的按钮，原位切回源码编辑器，视口停在刚才读到的位置。
 3. 切换不新开 Tab，不改变 Tab 顺序，未保存文件不弹保存确认框。
 
 ## 2. 范围
@@ -17,6 +17,12 @@
 按 `docs/architecture.md` 第 3 节实现：
 
 1. **原位切换**：实现独立的切换适配器。切入调用 `reopenActiveEditorWith`（`mdReader.readingView`），切回调用 `workbench.action.reopenTextEditor`。先探测命令是否存在，不存在时不切换，并提示原因和手动打开方式。
+   - **标题栏按钮（补充要求）**：同步修改 `package.json` 的 `contributes` 和命令注册。
+     - 新增命令 `mdReader.openReadingView`（标题「MD Reader: Switch to Reading View」，图标 `$(book)`）和 `mdReader.openSourceView`（标题「MD Reader: Switch to Source View」，图标 `$(code)`），并在宿主中注册：前者只做源码 → 阅读，后者只做阅读 → 源码，共用切换适配器。
+     - `editor/title` 改为两个互斥菜单项：`mdReader.openReadingView` 的 `when` 为 `resourceLangId == markdown && activeCustomEditorId != mdReader.readingView`；`mdReader.openSourceView` 的 `when` 为 `activeCustomEditorId == mdReader.readingView`。不再用 `mdReader.toggleView` 作为标题栏按钮。
+     - 两个菜单项的 `group` 都设为 `navigation@1`。
+     - 不提供默认快捷键（见第 6 节）；`mdReader.toggleView` 仅保留为命令。
+     - 非 Markdown 文件不显示任何一个按钮。
 2. **双向留位**：
    - 源码 → 阅读：以 `visibleRanges[0].start.line` 为目标。
    - 阅读 → 源码：以阅读基线（视口顶部向下约 15%）反推出的源码位置为目标，对齐到源码视口同一位置。
@@ -29,7 +35,7 @@
 7. **样式与边界**：
    - 居中单栏，栏宽 680–760px；跟随 VS Code 主题；首屏使用主题背景色，不闪白屏。
    - GFM：表格、任务列表、删除线、自动链接。
-   - 代码块一键复制。语法高亮如果需要新增依赖，先停下来说明，不要自行安装；可以先只做等宽样式和复制按钮。
+   - 代码块一键复制。语法高亮按第 6 节使用 `highlight.js`。
    - 本地相对路径图片正常显示。
    - 空文档显示空态提示；语言为 Markdown 的未命名文档可以切换。
    - 文档被外部修改时刷新阅读内容，并保持当前阅读位置。
@@ -80,3 +86,27 @@
 - 已知限制和需要 Samuel-J 决定的事项。
 
 不要提交代码，保留工作区改动，供 codex 复核 diff。
+
+## 6. 第 2 轮任务：修复与迭代
+
+Samuel-J 于 2026-12-19 拍板。详细设计见 `docs/architecture.md` 第 7 节。
+
+### 6.1 新决定
+
+1. **相对图片放宽到工作区根目录**：`localResourceRoots` 包含插件 `dist`、文档所在目录和当前文档所属工作区根目录（无工作区时只保留前两项）。`resolveRelativeUri` 加路径边界检查，按路径段判断，禁止跳出允许的根目录；本地文件链接同样检查。图片解析失败或被拒绝时不残留原始无效 `src`。补充边界检查的单元测试（同目录、子目录、`../` 仍在工作区内、跳出工作区、无工作区）。
+2. **代码块语法高亮**：`highlight.js` 已由工程师安装，不要再安装或升级依赖。在 `markdown-renderer.ts` 中对带语言标记的代码块同步高亮；未知语言或未标注语言时降级为转义纯文本。`styles.css` 提供跟随 VS Code 暗色、亮色和高对比主题的配色。保留语言标签和一键复制按钮。补充高亮和降级的单元测试。
+3. **移除默认快捷键**：删除 `package.json` 中的 `contributes.keybindings`，保留 `mdReader.toggleView` 命令。空文档提示改为提示点击右上角按钮。同步清理代码中只为快捷键提示服务的逻辑。
+
+### 6.2 必须修复的复核问题
+
+1. **M2**：带 `#标题` 锚点打开阅读视图后立即上报初始位置；稳定期结束时补报一次当前锚点；切回源码前冲刷未发送的节流上报，不让宿主读到过期锚点或误回到第 0 行。
+2. **m2**：修复 `src/domain/anchor.ts` 行号与比例往返差 1 行的问题，补充遍历块跨度 1–400 的往返一致性单元测试。
+3. **M5**：准确区分程序定位滚动与用户滚动，修正 80ms 静默期误吞用户滚动、`touchstart` 误解锁、450ms 后迟到程序滚动被误判的问题。
+4. **B1 + M1**：切换加防重入，`await hasCommand(...)` 后重新校验活动编辑器和目标文档；待恢复位置请求绑定目标编辑器组或超时失效，切换失败时主动清理。
+5. **m3**：只隐藏任务列表项的项目符号，同一列表中的普通列表项保留项目符号。
+
+### 6.3 约束与验证
+
+- 约束同第 3 节：不写回源码，不 commit、不 push，不再新增或升级依赖，不放宽检查规则，保持分层。
+- 验证同第 4 节：`npm run check`、`npm run build`、`npm run package`（确认生成 `md-reader-0.1.0.vsix`）、`npm run check:full`、`npm run check:guardrails` 全部通过。
+- 交付时逐项说明 6.1 和 6.2 的落实情况和对应测试；界面项未实测的要明确写出。

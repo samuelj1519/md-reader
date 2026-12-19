@@ -5,11 +5,409 @@ body {
   padding: 0;
   background-color: var(--vscode-editor-background);
   color: var(--vscode-editor-foreground);
-  font-family: var(--vscode-font-family);
+  font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  font-size: var(--vscode-font-size, 15px);
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
 }
 
 #md-reader-root {
   max-width: 720px;
   margin: 0 auto;
-  padding: 24px 32px;
+  padding: 32px 32px 72px;
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+
+#md-reader-root > :first-child {
+  margin-top: 0;
+}
+
+#md-reader-root > :last-child {
+  margin-bottom: 0;
+}
+
+/* Headings */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 1.6em 0 0.6em;
+  color: var(--vscode-editor-foreground);
+}
+
+h1 {
+  font-size: 2em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+}
+
+h2 {
+  font-size: 1.5em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+}
+
+h3 {
+  font-size: 1.25em;
+}
+
+h4 {
+  font-size: 1.05em;
+}
+
+h5,
+h6 {
+  font-size: 0.95em;
+  color: var(--vscode-descriptionForeground, var(--vscode-editor-foreground));
+}
+
+/* Paragraphs & emphasis */
+p {
+  margin: 0 0 1em;
+}
+
+a {
+  color: var(--vscode-textLink-foreground, #3794ff);
+  text-decoration: none;
+}
+
+a:hover,
+a:focus-visible {
+  color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground, #3794ff));
+  text-decoration: underline;
+}
+
+del {
+  opacity: 0.75;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.3));
+  margin: 2em 0;
+}
+
+/* Lists & read-only task lists */
+ul,
+ol {
+  margin: 0 0 1em;
+  padding-left: 1.8em;
+}
+
+li {
+  margin: 0.25em 0;
+}
+
+li > ul,
+li > ol {
+  margin: 0.25em 0 0;
+}
+
+.md-task-list-item {
+  list-style: none;
+  position: relative;
+}
+
+.md-task-checkbox {
+  position: absolute;
+  left: -1.4em;
+  top: 0.35em;
+  margin: 0;
+  pointer-events: none;
+  cursor: default;
+  accent-color: var(--vscode-textLink-foreground, #3794ff);
+}
+
+/* Blockquotes */
+blockquote {
+  margin: 1em 0;
+  padding: 0.25em 0 0.25em 1em;
+  border-left: 3px solid var(--vscode-textBlockQuote-border, rgba(128, 128, 128, 0.4));
+  background-color: var(--vscode-textBlockQuote-background, transparent);
+  color: var(--vscode-descriptionForeground, var(--vscode-editor-foreground));
+}
+
+blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Inline code */
+code {
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.9em;
+  padding: 0.15em 0.35em;
+  border-radius: 4px;
+  background-color: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.15));
+}
+
+/* Fenced & indented code blocks */
+.md-code-block {
+  margin: 1.2em 0;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  border-radius: 6px;
+  background-color: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.1));
+  overflow: hidden;
+}
+
+.md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  background-color: var(--vscode-editorWidget-background, transparent);
+  font-size: 0.78em;
+  color: var(--vscode-descriptionForeground, var(--vscode-editor-foreground));
+}
+
+.md-code-lang {
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  text-transform: lowercase;
+  opacity: 0.85;
+}
+
+.md-copy-button {
+  appearance: none;
+  border: 1px solid
+    var(--vscode-button-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.3)));
+  border-radius: 4px;
+  background-color: var(--vscode-button-secondaryBackground, transparent);
+  color: var(--vscode-button-secondaryForeground, var(--vscode-editor-foreground));
+  font-family: inherit;
+  font-size: 1em;
+  line-height: 1.2;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.md-copy-button:hover {
+  background-color: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.2));
+}
+
+.md-copy-button.is-copied {
+  color: var(--vscode-textLink-foreground, #3794ff);
+}
+
+.md-code-block pre {
+  margin: 0;
+  padding: 12px 16px;
+  overflow-x: auto;
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.88em;
+  line-height: 1.55;
+}
+
+.md-code-block pre code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+/* Tables */
+table {
+  width: 100%;
+  margin: 1.2em 0;
+  border-collapse: collapse;
+  border-spacing: 0;
+  display: block;
+  overflow-x: auto;
+}
+
+th,
+td {
+  padding: 8px 12px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.3));
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  font-weight: 600;
+  background-color: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.08));
+}
+
+/* Images */
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1em 0;
+  border-radius: 4px;
+}
+
+.md-image-fallback {
+  display: inline-block;
+  margin: 0.25em 0;
+  padding: 2px 8px;
+  border: 1px dashed var(--vscode-panel-border, rgba(128, 128, 128, 0.4));
+  border-radius: 4px;
+  color: var(--vscode-descriptionForeground, var(--vscode-editor-foreground));
+  font-size: 0.9em;
+  font-style: italic;
+}
+
+/* Syntax highlighting themes following VS Code theme classes */
+:root,
+body.vscode-dark {
+  --md-hljs-comment: #6a9955;
+  --md-hljs-keyword: #c586c0;
+  --md-hljs-string: #ce9178;
+  --md-hljs-number: #b5cea8;
+  --md-hljs-title: #dcdcaa;
+  --md-hljs-type: #4ec9b0;
+  --md-hljs-attr: #9cdcfe;
+  --md-hljs-tag: #569cd6;
+  --md-hljs-meta: #c586c0;
+  --md-hljs-addition: #b5cea8;
+  --md-hljs-addition-bg: rgba(78, 201, 176, 0.14);
+  --md-hljs-deletion: #f48771;
+  --md-hljs-deletion-bg: rgba(244, 135, 113, 0.14);
+}
+
+body.vscode-light {
+  --md-hljs-comment: #008000;
+  --md-hljs-keyword: #af00db;
+  --md-hljs-string: #a31515;
+  --md-hljs-number: #098658;
+  --md-hljs-title: #795e26;
+  --md-hljs-type: #267f99;
+  --md-hljs-attr: #001080;
+  --md-hljs-tag: #800000;
+  --md-hljs-meta: #af00db;
+  --md-hljs-addition: #098658;
+  --md-hljs-addition-bg: rgba(9, 134, 88, 0.1);
+  --md-hljs-deletion: #a31515;
+  --md-hljs-deletion-bg: rgba(163, 21, 21, 0.1);
+}
+
+body.vscode-high-contrast {
+  --md-hljs-comment: #7ca668;
+  --md-hljs-keyword: #ff79c6;
+  --md-hljs-string: #ffd089;
+  --md-hljs-number: #d4f7b5;
+  --md-hljs-title: #fff18f;
+  --md-hljs-type: #70f0ff;
+  --md-hljs-attr: #9ee7ff;
+  --md-hljs-tag: #6cb6ff;
+  --md-hljs-meta: #ff79c6;
+  --md-hljs-addition: #73e08f;
+  --md-hljs-addition-bg: rgba(115, 224, 143, 0.18);
+  --md-hljs-deletion: #ff8585;
+  --md-hljs-deletion-bg: rgba(255, 133, 133, 0.18);
+}
+
+body.vscode-high-contrast-light {
+  --md-hljs-comment: #006100;
+  --md-hljs-keyword: #8c00b5;
+  --md-hljs-string: #8a0000;
+  --md-hljs-number: #005c38;
+  --md-hljs-title: #5c4000;
+  --md-hljs-type: #005b73;
+  --md-hljs-attr: #00006b;
+  --md-hljs-tag: #660000;
+  --md-hljs-meta: #8c00b5;
+  --md-hljs-addition: #005c38;
+  --md-hljs-addition-bg: rgba(0, 92, 56, 0.14);
+  --md-hljs-deletion: #8a0000;
+  --md-hljs-deletion-bg: rgba(138, 0, 0, 0.14);
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--md-hljs-comment);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-operator,
+.hljs-template-tag {
+  color: var(--md-hljs-keyword);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-template-variable,
+.hljs-symbol,
+.hljs-bullet {
+  color: var(--md-hljs-string);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-link {
+  color: var(--md-hljs-number);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: var(--md-hljs-title);
+}
+
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-title.class_ {
+  color: var(--md-hljs-type);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-params,
+.hljs-variable,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--md-hljs-attr);
+}
+
+.hljs-name,
+.hljs-tag {
+  color: var(--md-hljs-tag);
+}
+
+.hljs-meta,
+.hljs-doctag,
+.hljs-subst {
+  color: var(--md-hljs-meta);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+.hljs-addition {
+  color: var(--md-hljs-addition);
+  background-color: var(--md-hljs-addition-bg);
+}
+
+.hljs-deletion {
+  color: var(--md-hljs-deletion);
+  background-color: var(--md-hljs-deletion-bg);
+}
+
+/* Empty document state */
+.md-empty-state {
+  min-height: 60vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--vscode-descriptionForeground, var(--vscode-editor-foreground));
+  font-size: 0.95em;
+}
+
+.md-empty-state p {
+  margin: 0;
 }
