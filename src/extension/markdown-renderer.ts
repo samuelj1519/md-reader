@@ -16,9 +16,16 @@ export interface RenderMarkdownOptions {
   readonly getImageDimensions?: (cacheKey: string) => ImageDimensions | undefined;
 }
 
+/** Rendered HTML along with metadata used by the host for conditional asset loading. */
+export interface RenderedMarkdown {
+  readonly html: string;
+  readonly hasMermaid: boolean;
+}
+
 interface RenderContext {
   readonly slugger: HeadingSlugger;
   readonly options: RenderMarkdownOptions;
+  hasMermaid: boolean;
 }
 
 const TASK_MARKER_PATTERN = /^\[([ xX])\](?:[ \t]+|$)/;
@@ -145,6 +152,7 @@ function applyImageAttributes(
     token.attrSet('width', String(dimensions.width));
     token.attrSet('height', String(dimensions.height));
   }
+  token.attrSet('loading', 'lazy');
   token.attrSet('decoding', 'async');
 }
 
@@ -172,6 +180,16 @@ function formatCodeClass(escapedLang: string, highlighted: boolean): string {
     return '';
   }
   return highlighted ? ` class="hljs language-${escapedLang}"` : ` class="language-${escapedLang}"`;
+}
+
+function renderMermaidBlockHtml(
+  md: MarkdownIt,
+  content: string,
+  map: readonly [number, number] | null,
+): string {
+  const lineAttrs = formatLineAttributes(map);
+  const escaped = md.utils.escapeHtml(content);
+  return `<div class="md-mermaid"${lineAttrs}><pre class="md-mermaid-source"><code>${escaped}</code></pre></div>\n`;
 }
 
 function renderCodeBlockHtml(
@@ -234,12 +252,19 @@ function createMarkdownRenderer(): MarkdownIt {
     return `<input class="md-task-checkbox" type="checkbox"${checkedAttr} disabled aria-disabled="true" tabindex="-1">`;
   };
 
-  md.renderer.rules['fence'] = (tokens, idx): string => {
+  md.renderer.rules['fence'] = (tokens, idx, _options, env): string => {
     const token = tokens[idx];
     if (token === undefined) {
       return '';
     }
     const lang = token.info.trim().split(/\s+/)[0] ?? '';
+    if (lang.toLowerCase() === 'mermaid') {
+      const context = getRenderContext(env);
+      if (context !== undefined) {
+        context.hasMermaid = true;
+      }
+      return renderMermaidBlockHtml(md, token.content, token.map);
+    }
     return renderCodeBlockHtml(md, token.content, lang, token.map);
   };
 
@@ -267,6 +292,7 @@ function createMarkdownRenderer(): MarkdownIt {
       }
       applyImageAttributes(token, resolved, context);
     } else {
+      token.attrSet('loading', 'lazy');
       token.attrSet('decoding', 'async');
     }
     token.attrSet('alt', altText);
@@ -278,9 +304,19 @@ function createMarkdownRenderer(): MarkdownIt {
 
 const markdown = createMarkdownRenderer();
 
+/** Renders Markdown source to sanitized HTML along with Mermaid presence metadata. */
+export function renderMarkdownDocument(
+  source: string,
+  options: RenderMarkdownOptions = {},
+): RenderedMarkdown {
+  const env = {};
+  const context: RenderContext = { slugger: createHeadingSlugger(), options, hasMermaid: false };
+  renderContexts.set(env, context);
+  const html = markdown.render(source, env);
+  return { html, hasMermaid: context.hasMermaid };
+}
+
 /** Renders Markdown source to sanitized HTML with source-line mapping and read-only task lists. */
 export function renderMarkdown(source: string, options: RenderMarkdownOptions = {}): string {
-  const env = {};
-  renderContexts.set(env, { slugger: createHeadingSlugger(), options });
-  return markdown.render(source, env);
+  return renderMarkdownDocument(source, options).html;
 }

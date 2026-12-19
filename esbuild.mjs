@@ -36,6 +36,19 @@ const webview = await esbuild.context({
   target: 'es2020',
 });
 
+// Offline Mermaid runtime (browser). Loaded on demand only when a document uses Mermaid.
+const mermaidBundle = await esbuild.context({
+  bundle: true,
+  sourcemap: false,
+  minify: true,
+  logLevel: 'info',
+  entryPoints: ['src/webview/mermaid-entry.ts'],
+  outfile: 'dist/mermaid.js',
+  platform: 'browser',
+  format: 'iife',
+  target: 'es2020',
+});
+
 const copyStyles = () => {
   copyFileSync('src/webview/styles.css', 'dist/webview.css');
 };
@@ -43,6 +56,7 @@ const copyStyles = () => {
 if (watch) {
   await host.watch();
   await webview.watch();
+  await mermaidBundle.watch();
   copyStyles();
   console.warn('watching...');
 } else {
@@ -51,6 +65,8 @@ if (watch) {
   if (!result.outputFiles?.some((file) => file.path.endsWith('webview.css'))) {
     copyStyles();
   }
+  await mermaidBundle.rebuild();
   await host.dispose();
   await webview.dispose();
+  await mermaidBundle.dispose();
 }

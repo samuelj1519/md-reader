@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderMarkdown } from './markdown-renderer.ts';
+import { renderMarkdown, renderMarkdownDocument } from './markdown-renderer.ts';
 
 describe('renderMarkdown', () => {
   it('injects heading ids (deduplicated) and data-line / data-line-end attributes', () => {
@@ -141,8 +141,13 @@ describe('renderMarkdown', () => {
     expect(html).toContain('data-image-key="file:///arch.png"');
     expect(html).toContain('width="800"');
     expect(html).toContain('height="450"');
+    expect(html).toContain('loading="lazy"');
     expect(html).toContain('decoding="async"');
     expect(html).toContain('alt="Diagram"');
+
+    const plainImgHtml = renderMarkdown('![Plain](https://example.com/p.png)');
+    expect(plainImgHtml).toContain('loading="lazy"');
+    expect(plainImgHtml).toContain('decoding="async"');
   });
 
   it('renders fallback text without src when an image is rejected or unresolved', () => {
@@ -155,5 +160,53 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('empty.png');
     expect(html).toContain('<span class="md-image-fallback">Blocked diagram</span>');
     expect(html).toContain('<span class="md-image-fallback">Image unavailable</span>');
+  });
+});
+
+describe('renderMarkdownDocument Mermaid detection', () => {
+  it('returns hasMermaid: false for ordinary documents, non-mermaid fences, and inline code', () => {
+    const md = [
+      '# Doc',
+      '',
+      'Inline `mermaid` mention.',
+      '',
+      '```ts',
+      'const diagram = "mermaid";',
+      '```',
+      '',
+      '    mermaid',
+    ].join('\n');
+
+    const result = renderMarkdownDocument(md);
+    expect(result.hasMermaid).toBe(false);
+    expect(result.html).not.toContain('class="md-mermaid"');
+  });
+
+  it('detects mermaid fences case-insensitively and preserves escaped source and line spans', () => {
+    const md = [
+      '```mermaid',
+      'flowchart TD',
+      '  A["<script>alert(1)</script>"] --> B',
+      '```',
+      '',
+      '```MERMAID',
+      'sequenceDiagram',
+      '  Alice->>Bob: Hi',
+      '```',
+      '',
+      '```Mermaid',
+      'pie title Pets',
+      '  "Dogs" : 10',
+      '```',
+    ].join('\n');
+
+    const result = renderMarkdownDocument(md);
+    expect(result.hasMermaid).toBe(true);
+    expect(result.html).toContain('<div class="md-mermaid" data-line="0" data-line-end="4">');
+    expect(result.html).toContain('<div class="md-mermaid" data-line="5" data-line-end="9">');
+    expect(result.html).toContain('<div class="md-mermaid" data-line="10" data-line-end="14">');
+    expect(result.html).toContain('<pre class="md-mermaid-source"><code>');
+    expect(result.html).not.toContain('<script>');
+    expect(result.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
 });

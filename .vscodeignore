@@ -30,3 +30,4 @@ dist/**
 !dist/extension.cjs
 !dist/webview.js
 !dist/webview.css
+!dist/mermaid.js

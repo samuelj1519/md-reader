@@ -2,20 +2,137 @@ import * as vscode from 'vscode';
 import { baselineLineToTopLine, shouldSyncCursor } from '../domain/anchor.ts';
 import type { AnchorStore, SourceRestoreRequest } from './anchor-store.ts';
 import type { ReadingViewProvider } from './reading-view-provider.ts';
+import type { ReusableReadingPanelManager } from './reusable-reading-panel.ts';
 
-const REOPEN_WITH_COMMAND = 'reopenActiveEditorWith';
+const OPEN_WITH_COMMAND = 'vscode.openWith';
 const REOPEN_TEXT_EDITOR_COMMAND = 'workbench.action.reopenTextEditor';
+const MOVE_ACTIVE_EDITOR_COMMAND = 'moveActiveEditor';
+const DEFAULT_TEXT_EDITOR_VIEW_ID = 'default';
 const DEFAULT_VISIBLE_LINE_COUNT = 40;
 const SOURCE_RESTORE_TTL_MS = 5000;
 
-interface ActiveReadingTab {
-  readonly uri: vscode.Uri;
-  readonly viewColumn: vscode.ViewColumn;
+type ReadingViewHost = Pick<ReadingViewProvider, 'requestAnchorFlush' | 'focusAndScrollIfOpen'>;
+type ReusableReadingHost = Pick<
+  ReusableReadingPanelManager,
+  'showDocument' | 'getActiveSession' | 'requestAnchorFlush' | 'getDocumentForColumn'
+>;
+
+type ActiveReadingSession =
+  | {
+      readonly kind: 'reusable';
+      readonly uri: vscode.Uri;
+      readonly viewColumn: vscode.ViewColumn;
+    }
+  | {
+      readonly kind: 'custom';
+      readonly uri: vscode.Uri;
+      readonly viewColumn: vscode.ViewColumn;
+    };
+
+function isReuseReadingTabEnabled(): boolean {
+  return vscode.workspace.getConfiguration('mdReader').get<boolean>('reuseReadingTab', true);
 }
 
-async function hasCommand(commandId: string): Promise<boolean> {
-  const commands = await vscode.commands.getCommands(true);
-  return commands.includes(commandId);
+interface TabMatch {
+  readonly tab: vscode.Tab;
+  readonly index: number;
+}
+
+function isTextTabForUri(tab: vscode.Tab, uriKey: string): boolean {
+  return tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uriKey;
+}
+
+function isReadingTabForUri(tab: vscode.Tab, viewType: string, uriKey: string): boolean {
+  return (
+    tab.input instanceof vscode.TabInputCustom &&
+    tab.input.viewType === viewType &&
+    tab.input.uri.toString() === uriKey
+  );
+}
+
+function findTabGroup(viewColumn: vscode.ViewColumn): vscode.TabGroup | undefined {
+  const { activeTabGroup, all } = vscode.window.tabGroups;
+  if (activeTabGroup.viewColumn === viewColumn) {
+    return activeTabGroup;
+  }
+  return all.find((group) => group.viewColumn === viewColumn);
+}
+
+function findTabInGroup(
+  group: vscode.TabGroup | undefined,
+  predicate: (tab: vscode.Tab) => boolean,
+): TabMatch | undefined {
+  if (group === undefined) {
+    return undefined;
+  }
+  if (group.activeTab !== undefined && predicate(group.activeTab)) {
+    const activeIndex = group.tabs.indexOf(group.activeTab);
+    return { tab: group.activeTab, index: activeIndex };
+  }
+  const index = group.tabs.findIndex(predicate);
+  const matched = index >= 0 ? group.tabs[index] : undefined;
+  return matched === undefined ? undefined : { tab: matched, index };
+}
+
+async function closeTabIfPresent(
+  group: vscode.TabGroup,
+  previousTab: vscode.Tab | undefined,
+  predicate: (tab: vscode.Tab) => boolean,
+): Promise<boolean> {
+  if (previousTab === undefined) {
+    return true;
+  }
+  const tabToClose = group.tabs.find((tab) => tab === previousTab) ?? group.tabs.find(predicate);
+  if (tabToClose === undefined) {
+    return true;
+  }
+  try {
+    return await vscode.window.tabGroups.close(tabToClose);
+  } catch {
+    return false;
+  }
+}
+
+async function restoreTabPositionIfNeeded(
+  viewColumn: vscode.ViewColumn,
+  originalIndex: number,
+  isTargetTab: (tab: vscode.Tab) => boolean,
+  checkCommand: (commandId: string) => Promise<boolean>,
+): Promise<void> {
+  if (originalIndex < 0) {
+    return;
+  }
+  const group = findTabGroup(viewColumn);
+  const current = findTabInGroup(group, isTargetTab);
+  if (
+    group === undefined ||
+    current === undefined ||
+    current.index === originalIndex ||
+    vscode.window.tabGroups.activeTabGroup.viewColumn !== viewColumn ||
+    group.activeTab !== current.tab
+  ) {
+    return;
+  }
+  if (!(await checkCommand(MOVE_ACTIVE_EDITOR_COMMAND))) {
+    return;
+  }
+  const activeGroup = vscode.window.tabGroups.activeTabGroup;
+  if (
+    activeGroup.viewColumn !== viewColumn ||
+    activeGroup.activeTab === undefined ||
+    !isTargetTab(activeGroup.activeTab)
+  ) {
+    return;
+  }
+  try {
+    await vscode.commands.executeCommand(MOVE_ACTIVE_EDITOR_COMMAND, {
+      to: 'position',
+      by: 'tab',
+      value: originalIndex + 1,
+    });
+  } catch {
+    return;
+  }
 }
 
 function clampLine(line: number, document: vscode.TextDocument): number {
@@ -69,21 +186,41 @@ function applyRestoreRequest(editor: vscode.TextEditor, request: SourceRestoreRe
   editor.revealRange(new vscode.Range(topPos, topPos), vscode.TextEditorRevealType.AtTop);
 }
 
-/** Handles in-place switching between the Markdown source editor and reading view. */
+/** Handles switching between the Markdown source editor and reading view (custom or reusable). */
 export class ViewSwitcher {
   readonly #anchorStore: AnchorStore;
   readonly #readingViewType: string;
-  readonly #readingViewProvider: ReadingViewProvider;
+  readonly #readingViewProvider: ReadingViewHost;
+  readonly #reusablePanels: ReusableReadingHost;
+  #availableCommandsPromise: Promise<ReadonlySet<string>> | undefined;
   #isSwitching = false;
 
   constructor(
     anchorStore: AnchorStore,
     readingViewType: string,
-    readingViewProvider: ReadingViewProvider,
+    readingViewProvider: ReadingViewHost,
+    reusablePanels: ReusableReadingHost,
   ) {
     this.#anchorStore = anchorStore;
     this.#readingViewType = readingViewType;
     this.#readingViewProvider = readingViewProvider;
+    this.#reusablePanels = reusablePanels;
+  }
+
+  async #hasCommand(commandId: string): Promise<boolean> {
+    this.#availableCommandsPromise ??= Promise.resolve(vscode.commands.getCommands(true)).then(
+      (commands) => new Set(commands),
+    );
+    const lookup = this.#availableCommandsPromise;
+    try {
+      const commands = await lookup;
+      return commands.has(commandId);
+    } catch (error) {
+      if (this.#availableCommandsPromise === lookup) {
+        this.#availableCommandsPromise = undefined;
+      }
+      throw error;
+    }
   }
 
   async #runExclusiveSwitch(task: () => Promise<void>): Promise<void> {
@@ -98,7 +235,8 @@ export class ViewSwitcher {
     }
   }
 
-  #getActiveReadingViewTab(): ActiveReadingTab | undefined {
+  #getActiveCustomReadingTab():
+    { readonly uri: vscode.Uri; readonly viewColumn: vscode.ViewColumn } | undefined {
     const { activeTabGroup } = vscode.window.tabGroups;
     const { activeTab } = activeTabGroup;
     if (
@@ -110,13 +248,38 @@ export class ViewSwitcher {
     return undefined;
   }
 
-  #isMatchingReadingTab(uriKey: string, viewColumn: vscode.ViewColumn): boolean {
-    const currentTab = this.#getActiveReadingViewTab();
+  #getActiveReadingSession(): ActiveReadingSession | undefined {
+    const reusable = this.#reusablePanels.getActiveSession();
+    if (reusable !== undefined) {
+      return { kind: 'reusable', uri: reusable.uri, viewColumn: reusable.viewColumn };
+    }
+    const custom = this.#getActiveCustomReadingTab();
+    if (custom !== undefined) {
+      return { kind: 'custom', uri: custom.uri, viewColumn: custom.viewColumn };
+    }
+    return undefined;
+  }
+
+  getActiveReadingDocumentUri(): vscode.Uri | undefined {
+    return this.#getActiveReadingSession()?.uri;
+  }
+
+  #isMatchingCustomReadingTab(uriKey: string, viewColumn: vscode.ViewColumn): boolean {
+    const currentTab = this.#getActiveCustomReadingTab();
     return currentTab?.uri.toString() === uriKey && currentTab.viewColumn === viewColumn;
   }
 
+  #isMatchingReusableSession(uriKey: string, viewColumn: vscode.ViewColumn): boolean {
+    const session = this.#getActiveReadingSession();
+    return (
+      session?.kind === 'reusable' &&
+      session.uri.toString() === uriKey &&
+      session.viewColumn === viewColumn
+    );
+  }
+
   async openReadingView(): Promise<void> {
-    if (this.#getActiveReadingViewTab() !== undefined) {
+    if (this.#getActiveReadingSession() !== undefined) {
       return;
     }
     const editor = vscode.window.activeTextEditor;
@@ -126,16 +289,16 @@ export class ViewSwitcher {
   }
 
   async openSourceView(): Promise<void> {
-    const readingTab = this.#getActiveReadingViewTab();
-    if (readingTab !== undefined) {
-      await this.switchToSource(readingTab.uri, null);
+    const session = this.#getActiveReadingSession();
+    if (session !== undefined) {
+      await this.switchToSource(session.uri, null);
     }
   }
 
   async toggleActiveView(): Promise<void> {
-    const readingTab = this.#getActiveReadingViewTab();
-    if (readingTab !== undefined) {
-      await this.switchToSource(readingTab.uri, null);
+    const session = this.#getActiveReadingSession();
+    if (session !== undefined) {
+      await this.switchToSource(session.uri, null);
       return;
     }
     await this.openReadingView();
@@ -145,60 +308,167 @@ export class ViewSwitcher {
     await this.#runExclusiveSwitch(async () => {
       const expectedUriKey = editor.document.uri.toString();
       const expectedViewColumn = editor.viewColumn;
-      if (!(await hasCommand(REOPEN_WITH_COMMAND))) {
-        await vscode.window.showWarningMessage(
-          `MD Reader cannot switch views in place because command "${REOPEN_WITH_COMMAND}" is unavailable in this VS Code version. Run "View: Reopen Editor With..." and choose "MD Reader" instead.`,
-        );
-        return;
-      }
       const currentEditor = vscode.window.activeTextEditor;
       if (
         currentEditor?.document.languageId !== 'markdown' ||
         currentEditor.document.uri.toString() !== expectedUriKey ||
         currentEditor.viewColumn !== expectedViewColumn ||
-        this.#getActiveReadingViewTab() !== undefined
+        this.#getActiveReadingSession() !== undefined
       ) {
         return;
       }
+      const targetViewColumn =
+        expectedViewColumn ?? vscode.window.tabGroups.activeTabGroup.viewColumn;
       const topLine =
         currentEditor.visibleRanges[0]?.start.line ?? currentEditor.selection.active.line;
       this.#anchorStore.setTarget(expectedUriKey, {
         anchor: { line: topLine, ratio: 0 },
         alignment: 'top',
       });
-      await vscode.commands.executeCommand(REOPEN_WITH_COMMAND, this.#readingViewType);
+      if (isReuseReadingTabEnabled()) {
+        await this.#executeShowReusableReading(currentEditor.document, targetViewColumn);
+        return;
+      }
+      await this.#executeOpenReading(currentEditor.document.uri, expectedUriKey, targetViewColumn);
     });
+  }
+
+  async #executeShowReusableReading(
+    document: vscode.TextDocument,
+    viewColumn: vscode.ViewColumn,
+  ): Promise<void> {
+    try {
+      await this.#reusablePanels.showDocument(document, viewColumn, null);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      await vscode.window.showWarningMessage(
+        `MD Reader could not switch to reading view: ${detail}`,
+      );
+    }
+  }
+
+  async #executeOpenReading(
+    uri: vscode.Uri,
+    uriKey: string,
+    viewColumn: vscode.ViewColumn,
+  ): Promise<void> {
+    const isTargetTextTab = (tab: vscode.Tab): boolean => isTextTabForUri(tab, uriKey);
+    const isTargetReadingTab = (tab: vscode.Tab): boolean =>
+      isReadingTabForUri(tab, this.#readingViewType, uriKey);
+    const oldTextMatch = findTabInGroup(findTabGroup(viewColumn), isTargetTextTab);
+    try {
+      await vscode.commands.executeCommand(
+        OPEN_WITH_COMMAND,
+        uri,
+        this.#readingViewType,
+        viewColumn,
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      await vscode.window.showWarningMessage(
+        `MD Reader could not switch to reading view: ${detail}`,
+      );
+      return;
+    }
+    const postOpenGroup = findTabGroup(viewColumn);
+    if (
+      postOpenGroup === undefined ||
+      findTabInGroup(postOpenGroup, isTargetReadingTab) === undefined
+    ) {
+      return;
+    }
+    const closed = await closeTabIfPresent(postOpenGroup, oldTextMatch?.tab, isTargetTextTab);
+    if (closed && oldTextMatch !== undefined) {
+      await restoreTabPositionIfNeeded(viewColumn, oldTextMatch.index, isTargetReadingTab, (id) =>
+        this.#hasCommand(id),
+      );
+    }
   }
 
   async switchToSource(uri: vscode.Uri, forceCursorLine: number | null): Promise<void> {
     await this.#runExclusiveSwitch(async () => {
       const expectedUriKey = uri.toString();
-      const initialTab = this.#getActiveReadingViewTab();
-      if (initialTab?.uri.toString() !== expectedUriKey) {
+      const initialSession = this.#getActiveReadingSession();
+      if (initialSession?.uri.toString() !== expectedUriKey) {
         return;
       }
-      const expectedViewColumn = initialTab.viewColumn;
-      if (!(await hasCommand(REOPEN_TEXT_EDITOR_COMMAND))) {
-        await vscode.window.showWarningMessage(
-          `MD Reader cannot switch back in place because command "${REOPEN_TEXT_EDITOR_COMMAND}" is unavailable in this VS Code version. Run "View: Reopen Editor With..." and choose "Text Editor" instead.`,
+      const expectedViewColumn = initialSession.viewColumn;
+      if (initialSession.kind === 'reusable') {
+        await this.#switchReusableToSource(
+          uri,
+          expectedUriKey,
+          expectedViewColumn,
+          forceCursorLine,
         );
         return;
       }
       if (forceCursorLine === null) {
         await this.#readingViewProvider.requestAnchorFlush(uri);
       }
-      if (!this.#isMatchingReadingTab(expectedUriKey, expectedViewColumn)) {
+      if (!this.#isMatchingCustomReadingTab(expectedUriKey, expectedViewColumn)) {
         return;
       }
-      await this.#executeReopenTextEditor(expectedUriKey, expectedViewColumn, forceCursorLine);
+      const canReopenTextEditor = await this.#hasCommand(REOPEN_TEXT_EDITOR_COMMAND);
+      if (!this.#isMatchingCustomReadingTab(expectedUriKey, expectedViewColumn)) {
+        return;
+      }
+      if (canReopenTextEditor) {
+        await this.#executeReopenTextEditor(expectedUriKey, expectedViewColumn, forceCursorLine);
+        return;
+      }
+      await this.#executeFallbackOpenSource(
+        uri,
+        expectedUriKey,
+        expectedViewColumn,
+        forceCursorLine,
+      );
     });
   }
 
-  async #executeReopenTextEditor(
+  async #switchReusableToSource(
+    uri: vscode.Uri,
     uriKey: string,
     viewColumn: vscode.ViewColumn,
     forceCursorLine: number | null,
   ): Promise<void> {
+    if (forceCursorLine === null) {
+      await this.#reusablePanels.requestAnchorFlush(viewColumn, uri);
+    }
+    if (!this.#isMatchingReusableSession(uriKey, viewColumn)) {
+      return;
+    }
+    this.#armPendingSourceRestore(uriKey, viewColumn, forceCursorLine);
+    try {
+      const document =
+        this.#reusablePanels.getDocumentForColumn(viewColumn, uriKey) ??
+        (await vscode.workspace.openTextDocument(uri));
+      if (!this.#isMatchingReusableSession(uriKey, viewColumn)) {
+        this.#anchorStore.clearPendingSourceRestore(uriKey);
+        return;
+      }
+      const editor = await vscode.window.showTextDocument(document, {
+        viewColumn,
+        preserveFocus: false,
+      });
+      this.applyPendingSourceRestore(editor);
+    } catch (error) {
+      this.#anchorStore.clearPendingSourceRestore(uriKey);
+      const detail = error instanceof Error ? error.message : String(error);
+      await vscode.window.showWarningMessage(
+        `MD Reader could not switch back to source view: ${detail}`,
+      );
+      return;
+    }
+    if (this.#isMatchingReusableSession(uriKey, viewColumn)) {
+      this.#anchorStore.clearPendingSourceRestore(uriKey);
+    }
+  }
+
+  #armPendingSourceRestore(
+    uriKey: string,
+    viewColumn: vscode.ViewColumn,
+    forceCursorLine: number | null,
+  ): void {
     const target = this.#anchorStore.getTarget(uriKey) ?? {
       anchor: { line: 0, ratio: 0 },
       alignment: 'top',
@@ -209,6 +479,26 @@ export class ViewSwitcher {
       viewColumn,
       expiresAt: Date.now() + SOURCE_RESTORE_TTL_MS,
     });
+  }
+
+  #applyIfActiveSourceEditor(uriKey: string, viewColumn: vscode.ViewColumn): boolean {
+    const activeEditor = vscode.window.activeTextEditor;
+    if (
+      activeEditor?.document.uri.toString() === uriKey &&
+      (activeEditor.viewColumn ?? null) === viewColumn
+    ) {
+      this.applyPendingSourceRestore(activeEditor);
+      return true;
+    }
+    return false;
+  }
+
+  async #executeReopenTextEditor(
+    uriKey: string,
+    viewColumn: vscode.ViewColumn,
+    forceCursorLine: number | null,
+  ): Promise<void> {
+    this.#armPendingSourceRestore(uriKey, viewColumn, forceCursorLine);
     try {
       await vscode.commands.executeCommand(REOPEN_TEXT_EDITOR_COMMAND);
     } catch (error) {
@@ -220,15 +510,57 @@ export class ViewSwitcher {
       return;
     }
 
-    const activeEditor = vscode.window.activeTextEditor;
     if (
-      activeEditor?.document.uri.toString() === uriKey &&
-      (activeEditor.viewColumn ?? null) === viewColumn
+      !this.#applyIfActiveSourceEditor(uriKey, viewColumn) &&
+      this.#isMatchingCustomReadingTab(uriKey, viewColumn)
     ) {
-      this.applyPendingSourceRestore(activeEditor);
-    } else if (this.#isMatchingReadingTab(uriKey, viewColumn)) {
       this.#anchorStore.clearPendingSourceRestore(uriKey);
     }
+  }
+
+  async #executeFallbackOpenSource(
+    uri: vscode.Uri,
+    uriKey: string,
+    viewColumn: vscode.ViewColumn,
+    forceCursorLine: number | null,
+  ): Promise<void> {
+    const isTargetTextTab = (tab: vscode.Tab): boolean => isTextTabForUri(tab, uriKey);
+    const isTargetReadingTab = (tab: vscode.Tab): boolean =>
+      isReadingTabForUri(tab, this.#readingViewType, uriKey);
+    const oldReadingMatch = findTabInGroup(findTabGroup(viewColumn), isTargetReadingTab);
+    this.#armPendingSourceRestore(uriKey, viewColumn, forceCursorLine);
+    try {
+      await vscode.commands.executeCommand(
+        OPEN_WITH_COMMAND,
+        uri,
+        DEFAULT_TEXT_EDITOR_VIEW_ID,
+        viewColumn,
+      );
+    } catch (error) {
+      this.#anchorStore.clearPendingSourceRestore(uriKey);
+      const detail = error instanceof Error ? error.message : String(error);
+      await vscode.window.showWarningMessage(
+        `MD Reader could not switch back to source view: ${detail}`,
+      );
+      return;
+    }
+
+    const postOpenGroup = findTabGroup(viewColumn);
+    if (
+      postOpenGroup === undefined ||
+      findTabInGroup(postOpenGroup, isTargetTextTab) === undefined
+    ) {
+      this.#anchorStore.clearPendingSourceRestore(uriKey);
+      return;
+    }
+    this.#applyIfActiveSourceEditor(uriKey, viewColumn);
+    const closed = await closeTabIfPresent(postOpenGroup, oldReadingMatch?.tab, isTargetReadingTab);
+    if (closed && oldReadingMatch !== undefined) {
+      await restoreTabPositionIfNeeded(viewColumn, oldReadingMatch.index, isTargetTextTab, (id) =>
+        this.#hasCommand(id),
+      );
+    }
+    this.#applyIfActiveSourceEditor(uriKey, viewColumn);
   }
 
   applyPendingSourceRestore(editor: vscode.TextEditor | undefined): void {
@@ -254,7 +586,7 @@ export class ViewSwitcher {
       return;
     }
     try {
-      await vscode.commands.executeCommand('vscode.openWith', targetUri, this.#readingViewType);
+      await vscode.commands.executeCommand(OPEN_WITH_COMMAND, targetUri, this.#readingViewType);
     } catch (error) {
       this.#anchorStore.consumePendingHeading(uriKey);
       const detail = error instanceof Error ? error.message : String(error);

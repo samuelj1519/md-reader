@@ -19,6 +19,7 @@ describe('anchor types', () => {
     >();
     expectTypeOf<WebviewToHostMessage['type']>().toEqualTypeOf<
       | 'ready'
+      | 'renderAck'
       | 'anchorChanged'
       | 'anchorFlushed'
       | 'doubleClickBlock'

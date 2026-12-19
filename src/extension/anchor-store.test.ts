@@ -60,4 +60,26 @@ describe('AnchorStore', () => {
     expect(store.getImageDimensions('img-0')).toBeUndefined();
     expect(store.getImageDimensions('img-500')).toEqual({ width: 10, height: 10 });
   });
+
+  it('tracks imageDimensionsVersion only on new or changed valid dimensions', () => {
+    const store = new AnchorStore();
+    expect(store.imageDimensionsVersion).toBe(0);
+
+    store.setImageDimensions('', { width: 10, height: 10 });
+    store.setImageDimensions('img-a', { width: 0, height: 10 });
+    expect(store.imageDimensionsVersion).toBe(0);
+
+    store.setImageDimensions('img-a', { width: 100.2, height: 200.4 });
+    expect(store.imageDimensionsVersion).toBe(1);
+
+    // Same rounded value does not bump the version.
+    store.setImageDimensions('img-a', { width: 100.1, height: 199.9 });
+    expect(store.imageDimensionsVersion).toBe(1);
+
+    store.setImageDimensions('img-a', { width: 120, height: 200 });
+    expect(store.imageDimensionsVersion).toBe(2);
+
+    store.setImageDimensions('img-b', { width: 50, height: 50 });
+    expect(store.imageDimensionsVersion).toBe(3);
+  });
 });

@@ -25,6 +25,11 @@ export class AnchorStore {
   readonly #pendingSourceRestores = new Map<string, SourceRestoreRequest>();
   readonly #pendingHeadings = new Map<string, string>();
   readonly #imageDimensions = new Map<string, ImageDimensions>();
+  #imageDimensionsVersion = 0;
+
+  get imageDimensionsVersion(): number {
+    return this.#imageDimensionsVersion;
+  }
 
   setTarget(uriKey: string, target: ScrollTarget): void {
     this.#targets.set(uriKey, target);
@@ -84,18 +89,26 @@ export class AnchorStore {
     ) {
       return;
     }
-    if (this.#imageDimensions.has(key)) {
-      this.#imageDimensions.delete(key);
-    } else if (this.#imageDimensions.size >= MAX_IMAGE_CACHE_SIZE) {
-      const oldestKey = this.#imageDimensions.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.#imageDimensions.delete(oldestKey);
-      }
-    }
-    this.#imageDimensions.set(key, {
+    const rounded: ImageDimensions = {
       width: Math.round(dimensions.width),
       height: Math.round(dimensions.height),
-    });
+    };
+    const existing = this.#imageDimensions.get(key);
+    if (existing !== undefined) {
+      this.#imageDimensions.delete(key);
+      if (existing.width !== rounded.width || existing.height !== rounded.height) {
+        this.#imageDimensionsVersion += 1;
+      }
+    } else {
+      if (this.#imageDimensions.size >= MAX_IMAGE_CACHE_SIZE) {
+        const oldestKey = this.#imageDimensions.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.#imageDimensions.delete(oldestKey);
+        }
+      }
+      this.#imageDimensionsVersion += 1;
+    }
+    this.#imageDimensions.set(key, rounded);
   }
 
   getImageDimensions(key: string): ImageDimensions | undefined {

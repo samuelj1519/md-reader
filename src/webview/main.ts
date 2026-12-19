@@ -9,6 +9,7 @@ import {
 } from '../domain/anchor.ts';
 import { classifyLink, slugifyHeading } from '../domain/links.ts';
 import { parseHostToWebviewMessage, type WebviewToHostMessage } from '../domain/messages.ts';
+import { createMermaidController } from './mermaid-renderer.ts';
 import { ScrollTracker } from './scroll-tracker.ts';
 import './styles.css';
 
@@ -19,6 +20,10 @@ const COPIED_FEEDBACK_MS = 1500;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 const vscodeApi = acquireVsCodeApi();
+const pageNonce =
+  document.currentScript?.nonce ??
+  document.querySelector<HTMLStyleElement>('style[nonce]')?.nonce ??
+  '';
 
 function postMessage(message: WebviewToHostMessage): void {
   vscodeApi.postMessage(message);
@@ -77,21 +82,26 @@ function parseAlignment(value: string | undefined): ScrollAlignment {
 }
 
 function readInitialState(root: HTMLElement): {
+  generation: number;
+  documentUri: string;
   target: ScrollTarget | null;
   headingId: string | null;
 } {
+  const rawGen = parseLineAttr(root.dataset['generation']);
+  const generation = rawGen !== undefined && rawGen >= 1 ? rawGen : 1;
+  const documentUri = root.dataset['documentUri'] ?? '';
   const headingRaw = root.dataset['initialHeading'];
   const headingId = headingRaw !== undefined && headingRaw.length > 0 ? headingRaw : null;
   const line = parseLineAttr(root.dataset['initialLine']);
   if (line === undefined) {
-    return { target: null, headingId };
+    return { generation, documentUri, target: null, headingId };
   }
   const rawRatio = Number(root.dataset['initialRatio'] ?? '0');
   const target: ScrollTarget = {
     anchor: { line, ratio: clampRatio(rawRatio) },
     alignment: parseAlignment(root.dataset['initialAlignment']),
   };
-  return { target, headingId };
+  return { generation, documentUri, target, headingId };
 }
 
 function findHeadingElement(headingId: string): HTMLElement | null {
@@ -158,11 +168,19 @@ function isButtonSpaceKey(event: KeyboardEvent): boolean {
 function setupReadingView(root: HTMLElement): void {
   const showCopied = createCopyButtonFeedback();
   const reportedImages = new WeakSet<HTMLImageElement>();
+  const initial = readInitialState(root);
   const tracker = new ScrollTracker();
 
+  let currentGeneration = initial.generation;
+  let currentDocumentUri = initial.documentUri;
   let stabilizationTimer: number | undefined;
   let lastReportTime = 0;
   let trailingReportTimer: number | undefined;
+
+  const messageContext = (): { readonly generation: number; readonly documentUri: string } => ({
+    generation: currentGeneration,
+    documentUri: currentDocumentUri,
+  });
 
   const clearTrailingReport = (): void => {
     if (trailingReportTimer !== undefined) {
@@ -187,7 +205,7 @@ function setupReadingView(root: HTMLElement): void {
 
   const reportCurrentAnchor = (): void => {
     lastReportTime = Date.now();
-    postMessage({ type: 'anchorChanged', target: computeCurrentTarget() });
+    postMessage({ type: 'anchorChanged', ...messageContext(), target: computeCurrentTarget() });
   };
 
   const flushPendingTrailingReport = (): void => {
@@ -236,8 +254,15 @@ function setupReadingView(root: HTMLElement): void {
       window.requestAnimationFrame(() => {
         realignLocked();
       });
+    } else if (headingId !== null) {
+      scrollToY(0);
     }
   };
+
+  const mermaidController = createMermaidController(root, {
+    nonce: pageNonce,
+    onAfterRender: realignLocked,
+  });
 
   const cancelStabilization = (): void => {
     clearStabilizationTimer();
@@ -254,6 +279,7 @@ function setupReadingView(root: HTMLElement): void {
       if (key !== undefined && key.length > 0) {
         postMessage({
           type: 'imageSize',
+          ...messageContext(),
           key,
           width: img.naturalWidth,
           height: img.naturalHeight,
@@ -294,7 +320,7 @@ function setupReadingView(root: HTMLElement): void {
     const copyButton = eventTarget.closest<HTMLButtonElement>('.md-copy-button');
     if (copyButton !== null) {
       const code = copyButton.closest('.md-code-block')?.querySelector('pre > code');
-      postMessage({ type: 'copyCode', text: code?.textContent ?? '' });
+      postMessage({ type: 'copyCode', ...messageContext(), text: code?.textContent ?? '' });
       showCopied(copyButton);
       return;
     }
@@ -320,7 +346,7 @@ function setupReadingView(root: HTMLElement): void {
       return;
     }
     if (classified.kind !== 'ignored') {
-      postMessage({ type: 'openLink', href: rawHref });
+      postMessage({ type: 'openLink', ...messageContext(), href: rawHref });
     }
   };
 
@@ -341,7 +367,12 @@ function setupReadingView(root: HTMLElement): void {
       return;
     }
     clearTrailingReport();
-    postMessage({ type: 'doubleClickBlock', line, target: computeCurrentTarget() });
+    postMessage({
+      type: 'doubleClickBlock',
+      ...messageContext(),
+      line,
+      target: computeCurrentTarget(),
+    });
   };
 
   window.addEventListener(
@@ -433,33 +464,56 @@ function setupReadingView(root: HTMLElement): void {
       return;
     }
     if (message.type === 'flushAnchor') {
+      if (message.generation !== currentGeneration) {
+        return;
+      }
       clearTrailingReport();
       const target = tracker.resolveFlushTarget(computeCurrentTarget());
       lastReportTime = Date.now();
-      postMessage({ type: 'anchorFlushed', requestId: message.requestId, target });
+      postMessage({
+        type: 'anchorFlushed',
+        ...messageContext(),
+        requestId: message.requestId,
+        target,
+      });
+      return;
+    }
+    if (message.generation < currentGeneration) {
       return;
     }
     const savedTarget = message.preserveScroll
       ? tracker.resolvePreservedTarget(computeCurrentTarget())
       : null;
 
+    currentGeneration = message.generation;
+    currentDocumentUri = message.documentUri;
+    clearTrailingReport();
+    clearStabilizationTimer();
+    tracker.cancelStabilization();
+
     root.innerHTML = message.html;
     root.classList.toggle('md-is-empty', message.isEmpty);
-    attachImageListeners();
+    postMessage({ type: 'renderAck', ...messageContext() });
 
     if (message.preserveScroll) {
       applyScrollTarget(savedTarget, null);
-    } else if (message.target !== null || message.headingId !== null) {
-      applyScrollTarget(message.target, message.headingId);
+    } else {
+      const nextTarget =
+        message.target ??
+        (message.headingId === null ? { anchor: { line: 0, ratio: 0 }, alignment: 'top' } : null);
+      applyScrollTarget(nextTarget, message.headingId);
     }
+
+    attachImageListeners();
+    void mermaidController.renderBlocks();
   });
 
-  const initial = readInitialState(root);
-  attachImageListeners();
   if (initial.target !== null || initial.headingId !== null) {
     applyScrollTarget(initial.target, initial.headingId);
   }
-  postMessage({ type: 'ready' });
+  attachImageListeners();
+  void mermaidController.renderBlocks();
+  postMessage({ type: 'ready', ...messageContext() });
 }
 
 const root = document.querySelector<HTMLElement>('#md-reader-root');

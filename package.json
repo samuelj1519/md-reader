@@ -2,9 +2,17 @@
   "name": "md-reader",
   "displayName": "MD Reader",
   "description": "Toggle the current Markdown document into a reading view in the same editor tab, and back, keeping your place.",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.0",
   "publisher": "samuelj1519",
+  "author": "Samuel-J",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/samuelj1519/md-reader.git"
+  },
+  "bugs": {
+    "url": "https://github.com/samuelj1519/md-reader/issues"
+  },
+  "homepage": "https://github.com/samuelj1519/md-reader#readme",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -12,10 +20,12 @@
     "node": ">=24.2.0"
   },
   "categories": [
-    "Other"
+    "Other",
+    "Programming Languages"
   ],
   "main": "./dist/extension.cjs",
   "activationEvents": [
+    "onLanguage:markdown",
     "onCustomEditor:mdReader.readingView",
     "onCommand:mdReader.toggleView",
     "onCommand:mdReader.openReadingView",
@@ -58,21 +68,31 @@
       "editor/title": [
         {
           "command": "mdReader.openReadingView",
-          "group": "navigation@1",
-          "when": "resourceLangId == markdown && activeCustomEditorId != mdReader.readingView"
+          "group": "navigation@-1",
+          "when": "resourceLangId == markdown && activeCustomEditorId != 'mdReader.readingView' && activeWebviewPanelId != 'mdReader.reusableReadingView'"
         },
         {
           "command": "mdReader.openSourceView",
-          "group": "navigation@1",
-          "when": "activeCustomEditorId == mdReader.readingView"
+          "group": "navigation@-1",
+          "when": "activeCustomEditorId == 'mdReader.readingView' || activeWebviewPanelId == 'mdReader.reusableReadingView'"
         }
       ]
+    },
+    "configuration": {
+      "title": "MD Reader",
+      "properties": {
+        "mdReader.reuseReadingTab": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep one reusable reading tab per editor column for fast back-and-forth switching (enabled by default). Set to false to use a strict in-place single-tab Custom Editor instead. Takes effect immediately without reloading."
+        }
+      }
     }
   },
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository",
+    "package": "npm run build && vsce package --no-dependencies",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "oxlint --type-aware --deny-warnings --report-unused-disable-directives src tools vitest.config.ts",
@@ -92,7 +112,8 @@
   },
   "dependencies": {
     "highlight.js": "11.13.0",
-    "markdown-it": "^14.1.0"
+    "markdown-it": "^14.1.0",
+    "mermaid": "13.0.0"
   },
   "devDependencies": {
     "@swc/core": "^1.16.22",
@@ -109,5 +130,16 @@
     "prettier": "^3.10.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
-  }
+  },
+  "keywords": [
+    "markdown",
+    "reader",
+    "reading",
+    "reading view",
+    "preview",
+    "mermaid",
+    "syntax highlighting",
+    "cursor",
+    "vscode"
+  ]
 }
