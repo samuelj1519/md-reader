@@ -1,0 +1,13 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/extension.ts",
+    "src/webview/main.ts",
+    "src/**/*.test-d.ts",
+    "tools/pre-commit.ts",
+    "tools/verify-guardrails.ts",
+    "esbuild.mjs"
+  ],
+  "project": ["src/**/*.ts", "tools/**/*.ts", "esbuild.mjs"],
+  "ignoreDependencies": ["@swc/core"]
+}

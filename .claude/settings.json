@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run check)",
+      "Bash(npm run check:full)",
+      "Bash(npm run check:guardrails)",
+      "Bash(npm run fix)",
+      "Bash(npm run test*)",
+      "Bash(npm run typecheck)",
+      "Bash(npm run lint*)",
+      "Bash(npm run build)",
+      "Bash(bun run check)",
+      "Bash(bun run check:full)",
+      "Bash(bun run check:guardrails)",
+      "Bash(bun run fix)",
+      "Bash(bun run test*)",
+      "Bash(bun run typecheck)",
+      "Bash(bun run lint*)",
+      "Bash(bun run build)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)"
+    ]
+  }
+}

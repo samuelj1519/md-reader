@@ -1,0 +1,9 @@
+/artifacts/
+/coverage/
+/dist/
+/node_modules/
+/.worktrees/
+/.claude/*.local.json
+*.tsbuildinfo
+.DS_Store
+*.vsix

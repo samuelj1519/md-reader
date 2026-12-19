@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "vscode"]
+  },
+  "include": ["src/extension.ts", "src/extension", "src/domain", "tools", "vitest.config.ts"],
+  "exclude": ["src/webview"]
+}

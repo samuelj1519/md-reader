@@ -1,0 +1,15 @@
+/* First paint uses the VS Code theme background to avoid a white flash. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+  font-family: var(--vscode-font-family);
+}
+
+#md-reader-root {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 32px;
+}

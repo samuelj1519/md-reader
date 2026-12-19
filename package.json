@@ -1,0 +1,103 @@
+{
+  "name": "md-reader",
+  "displayName": "MD Reader",
+  "description": "Toggle the current Markdown document into a reading view in the same editor tab, and back, keeping your place.",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "samuelj1519",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "vscode": "^1.85.0",
+    "node": ">=24.2.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.cjs",
+  "activationEvents": [
+    "onCustomEditor:mdReader.readingView",
+    "onCommand:mdReader.toggleView"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "mdReader.readingView",
+        "displayName": "MD Reader",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.md"
+          },
+          {
+            "filenamePattern": "*.markdown"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "mdReader.toggleView",
+        "title": "MD Reader: Toggle Reading View",
+        "icon": "$(book)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "mdReader.toggleView",
+        "key": "ctrl+shift+m",
+        "mac": "cmd+shift+m",
+        "when": "editorLangId == markdown || activeCustomEditorId == mdReader.readingView"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "mdReader.toggleView",
+          "group": "navigation",
+          "when": "resourceLangId == markdown || activeCustomEditorId == mdReader.readingView"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "oxlint --type-aware --deny-warnings --report-unused-disable-directives src tools vitest.config.ts",
+    "lint:fix": "oxlint --type-aware --fix --deny-warnings --report-unused-disable-directives src tools vitest.config.ts",
+    "fix": "npm run format && npm run lint:fix",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json",
+    "check:architecture": "depcruise src --config .dependency-cruiser.cjs --output-type err-long",
+    "check:guardrails": "node tools/verify-guardrails.ts",
+    "check:unused": "knip",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:related": "vitest related --run",
+    "test:typecheck": "vitest run --typecheck --typecheck.only",
+    "test:coverage": "vitest run --coverage",
+    "check": "npm run typecheck && npm run lint && npm run check:architecture && npm run test",
+    "check:full": "npm run check && npm run format:check && npm run check:unused && npm run test:typecheck && npm run test:coverage && npm run build"
+  },
+  "dependencies": {
+    "markdown-it": "^14.1.0"
+  },
+  "devDependencies": {
+    "@swc/core": "^1.16.22",
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^26.6.6",
+    "@types/vscode": "1.85.0",
+    "@vitest/coverage-v8": "^5.1.0",
+    "@vscode/vsce": "^3.7.1",
+    "dependency-cruiser": "^18.7.2",
+    "esbuild": "^0.27.2",
+    "knip": "^6.45.1",
+    "oxlint": "^1.93.0",
+    "oxlint-tsgolint": "^7.0.2007",
+    "prettier": "^3.10.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

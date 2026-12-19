@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+set -eu
+
+# Commit-tier (<1s): offline formatting + fast syntax lint on staged index snapshots.
+exec node --no-warnings tools/pre-commit.ts
